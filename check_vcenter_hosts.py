@@ -47,7 +47,7 @@ import urllib.error
 import urllib.request
 
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 OK = 0
 WARNING = 1
@@ -519,12 +519,20 @@ def main():
         help="JSON credential file"
     )
 
-    parser.add_argument(
+    group = parser.add_mutually_exclusive_group()
+
+    group.add_argument(
         "-e",
         "--expected",
         type=int,
-        required=True,
-        help="Expected number of ESXi hosts"
+        help="Expected number of ESXi hosts (all must be healthy)"
+        " (default: check all registered hosts)"
+    )
+
+    group.add_argument(
+        "-r",
+        "--healthy-range",
+        help="Acceptable range of healthy ESXi hosts (e.g. 5:10)"
     )
 
     parser.add_argument(
@@ -556,12 +564,28 @@ def main():
 
     args = parser.parse_args()
 
-    if args.expected < 0:
+    if args.expected is not None and args.expected < 0:
         nagios_exit(
             UNKNOWN,
             "VCENTER UNKNOWN - "
             "expected host count cannot be negative"
         )
+
+    if args.healthy_range is not None:
+        try:
+            expected_min, expected_max = map(
+                int, args.healthy_range.split(":")
+            )
+
+            if not 0 <= expected_min <= expected_max:
+                raise ValueError
+
+        except ValueError:
+            nagios_exit(
+                UNKNOWN,
+                "VCENTER UNKNOWN - "
+                "invalid healthy host count range"
+            )
 
     if args.timeout <= 0:
         nagios_exit(
@@ -733,10 +757,44 @@ def main():
     )
 
     #
+    # Range mode: check the number of healthy hosts.
+    #
+
+    if args.healthy_range is not None:
+
+        status = (
+            OK if expected_min <= healthy <= expected_max
+            else CRITICAL
+        )
+
+        detail = ""
+
+        if problems:
+            detail = "; " + ", ".join(problems)
+
+        nagios_exit(
+            status,
+            f"VCENTER {'OK' if status == OK else 'CRITICAL'} - "
+            f"{healthy}/{total} hosts OK; "
+            f"expected {args.healthy_range}; "
+            f"api={api_used}"
+            f"{detail}",
+            perfdata
+        )
+
+    #
     # Registered host count differs from expected.
     #
 
-    if total != args.expected:
+    if args.expected is None and total == 0:
+        nagios_exit(
+            CRITICAL,
+            f"VCENTER CRITICAL - no hosts registered; "
+            f"api={api_used}",
+            perfdata
+        )
+
+    if args.expected is not None and total != args.expected:
 
         detail = ""
 

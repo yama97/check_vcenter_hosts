@@ -11,12 +11,33 @@ The plugin connects to the vCenter API and checks:
 
 The plugin uses only the Python 3 standard library. No additional Python packages or VMware SDKs are required.
 
+## Monitoring Modes
+
+The plugin supports three monitoring modes:
+
+| Mode | Option | Condition for OK |
+|---|---|---|
+| Default | None | At least one registered host, and all hosts are healthy |
+| Exact count | `-e 10` | Exactly 10 registered hosts, all healthy |
+| Healthy range | `-r 5:10` | Between 5 and 10 healthy hosts, inclusive |
+
+A healthy host is an ESXi host that is both
+`CONNECTED` and `POWERED_ON`.
+
+In healthy range mode, the number of registered hosts is not checked.
+For example, `-r 9:9` requires exactly 9 healthy hosts,
+regardless of the number of registered hosts.
+
+The `-e` and `-r` options are mutually exclusive.
+Both may be omitted to use the default mode.
+
 ## Features
 
 - Nagios-compatible return codes
-- Checks the expected number of ESXi hosts
-- Checks whether all ESXi hosts are `CONNECTED`
-- Checks whether all ESXi hosts are `POWERED_ON`
+- Checks whether all registered ESXi hosts are healthy
+- Supports an exact registered host count
+- Supports an acceptable range of healthy ESXi hosts
+- Checks both `CONNECTED` and `POWERED_ON` states
 - Outputs Nagios performance data
 - Supports legacy and current vCenter REST APIs
 - No `pyVmomi` or other external Python modules required
@@ -177,7 +198,22 @@ If the expected host count is 6 but only 5 hosts are registered:
 VCENTER CRITICAL - 5 hosts registered, expected 6; 5 connected, 5 powered on; api=api | 'hosts_total'=5 'hosts_connected'=5 'hosts_powered_on'=5 'hosts_ok'=5
 ~~~
 
-If one or more ESXi hosts are not connected or powered on, the plugin returns `CRITICAL` and includes the affected host names and states.
+In default and exact count modes, if one or more ESXi hosts
+are unhealthy, the plugin returns `CRITICAL`.
+
+In healthy range mode, the plugin returns `OK` if the number of
+healthy hosts is within the specified range, even if some
+registered hosts are unhealthy.
+
+For example, if 9 out of 10 registered hosts are healthy,
+`-r 5:10` returns:
+
+~~~text
+VCENTER OK - 9/10 hosts OK; expected 5:10; api=rest; esxi10.example.com(NOT_RESPONDING,UNKNOWN) | 'hosts_total'=10 'hosts_connected'=9 'hosts_powered_on'=9 'hosts_ok'=9
+~~~
+
+Unhealthy host names and states are included in the output
+even when the plugin returns `OK` in healthy range mode.
 
 Example:
 
@@ -195,7 +231,13 @@ VCENTER CRITICAL - 4/5 hosts OK; api=api; esxi03.example.com(DISCONNECTED,POWERE
     JSON file containing the username and password
 
 -e, --expected
-    Expected number of ESXi hosts
+    Expected number of ESXi hosts (all must be healthy)
+
+-r, --healthy-range
+    Acceptable range of healthy ESXi hosts (e.g. 5:10, inclusive)
+
+    If neither -e nor -r is specified,
+    check all registered hosts.
 
 --api {rest,api,auto}
     vCenter API mode
@@ -271,13 +313,32 @@ For vCenter 7 or 8 using the current API:
 check_command    check_vcenter_hosts!5!api
 ~~~
 
+### Alternative Monitoring Modes
+
+The preceding Nagios configuration uses exact count mode.
+
+For healthy range mode, create a separate command definition
+using `-r $ARG1$` instead of `-e $ARG1$`.
+For example, name the command `check_vcenter_hosts_range`.
+
+The corresponding service configuration is:
+
+~~~text
+check_command    check_vcenter_hosts_range!5:10!api
+~~~
+
+For default mode, create a command definition without
+either `-e` or `-r` and adjust the API mode argument accordingly.
+
+The existing exact count command definition can remain unchanged.
+
 ## Nagios Return Codes
 
 | Code | State | Meaning |
 |---|---|---|
-| 0 | OK | All expected ESXi hosts are connected and powered on |
+| 0 | OK | Conditions of the selected monitoring mode are satisfied |
 | 1 | WARNING | Reserved |
-| 2 | CRITICAL | Host count mismatch, unhealthy host, or API failure |
+| 2 | CRITICAL | Monitoring conditions are not satisfied, or API failure |
 | 3 | UNKNOWN | Invalid configuration or unexpected response |
 
 ## Performance Data
